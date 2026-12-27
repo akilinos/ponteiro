@@ -1,0 +1,11 @@
+/target/
+.mlai/
+Chats/
+.env*
+*.key
+*.pem
+config.json
+status.json
+*.log
+.idea/
+.vscode/

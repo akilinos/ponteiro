@@ -1,0 +1,17 @@
+[package]
+name = "ponteiro-gui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "ponteiro"
+path = "src/main.rs"
+
+[dependencies]
+ponteiro-core = { path = "../ponteiro-core" }
+eframe = { version = "0.31", default-features = false, features = ["glow", "x11", "wayland", "default_fonts"] }
+egui = "0.31"
+
+[dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }

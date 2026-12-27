@@ -1,0 +1,14 @@
+[package]
+name = "ponteirod"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "ponteirod"
+path = "src/main.rs"
+
+[dependencies]
+ponteiro-core = { path = "../ponteiro-core" }
+evdev = "0.13"
+serde_json = "1"

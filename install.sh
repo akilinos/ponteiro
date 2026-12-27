@@ -1,0 +1,19 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+dest="$HOME/.local/bin"
+if [ "${1:-}" = --uninstall ]; then
+    rm -f "$dest/ponteiro" "$dest/ponteirod"
+    exit 0
+fi
+if [ -f Cargo.toml ]; then
+    cargo build --workspace --locked --release
+    src="${CARGO_TARGET_DIR:-target}/release"
+else
+    src=.
+fi
+mkdir -p "$dest"
+for tool in ponteiro ponteirod; do
+    install -m 755 "$src/$tool" "$dest/$tool"
+done
+printf '%s\n' "$dest/ponteiro"

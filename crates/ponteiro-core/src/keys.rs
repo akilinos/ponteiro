@@ -1,0 +1,275 @@
+//! Nomes legíveis de teclas <-> códigos Linux (input-event-codes.h) e layout US.
+
+pub fn key_code(name: &str) -> Option<u16> {
+    let name = name.trim().to_ascii_lowercase();
+    let code = match name.as_str() {
+        "esc" | "escape" => 1,
+        "1" => 2,
+        "2" => 3,
+        "3" => 4,
+        "4" => 5,
+        "5" => 6,
+        "6" => 7,
+        "7" => 8,
+        "8" => 9,
+        "9" => 10,
+        "0" => 11,
+        "minus" | "-" => 12,
+        "equal" | "=" => 13,
+        "backspace" => 14,
+        "tab" => 15,
+        "q" => 16,
+        "w" => 17,
+        "e" => 18,
+        "r" => 19,
+        "t" => 20,
+        "y" => 21,
+        "u" => 22,
+        "i" => 23,
+        "o" => 24,
+        "p" => 25,
+        "leftbrace" | "[" => 26,
+        "rightbrace" | "]" => 27,
+        "enter" => 28,
+        "ctrl" | "leftctrl" => 29,
+        "a" => 30,
+        "s" => 31,
+        "d" => 32,
+        "f" => 33,
+        "g" => 34,
+        "h" => 35,
+        "j" => 36,
+        "k" => 37,
+        "l" => 38,
+        "semicolon" | ";" => 39,
+        "apostrophe" | "'" => 40,
+        "grave" | "`" => 41,
+        "shift" | "leftshift" => 42,
+        "backslash" | "\\" => 43,
+        "z" => 44,
+        "x" => 45,
+        "c" => 46,
+        "v" => 47,
+        "b" => 48,
+        "n" => 49,
+        "m" => 50,
+        "comma" | "," => 51,
+        "dot" | "." => 52,
+        "slash" | "/" => 53,
+        "rightshift" => 54,
+        "kpasterisk" => 55,
+        "alt" | "leftalt" => 56,
+        "space" => 57,
+        "capslock" => 58,
+        "f1" => 59,
+        "f2" => 60,
+        "f3" => 61,
+        "f4" => 62,
+        "f5" => 63,
+        "f6" => 64,
+        "f7" => 65,
+        "f8" => 66,
+        "f9" => 67,
+        "f10" => 68,
+        "numlock" => 69,
+        "scrolllock" => 70,
+        "kp7" => 71,
+        "kp8" => 72,
+        "kp9" => 73,
+        "kpminus" => 74,
+        "kp4" => 75,
+        "kp5" => 76,
+        "kp6" => 77,
+        "kpplus" => 78,
+        "kp1" => 79,
+        "kp2" => 80,
+        "kp3" => 81,
+        "kp0" => 82,
+        "kpdot" => 83,
+        "zenkakuhankaku" => 85,
+        "f11" => 87,
+        "f12" => 88,
+        "rightctrl" => 97,
+        "rightalt" | "altgr" => 100,
+        "home" => 102,
+        "up" => 103,
+        "pageup" => 104,
+        "left" => 105,
+        "right" => 106,
+        "end" => 107,
+        "down" => 108,
+        "pagedown" => 109,
+        "insert" => 110,
+        "delete" => 111,
+        "mute" => 113,
+        "volumedown" => 114,
+        "volumeup" => 115,
+        "power" => 116,
+        "pause" => 119,
+        "meta" | "super" | "leftmeta" => 125,
+        "rightmeta" => 126,
+        "stop" => 128,
+        "nextsong" => 163,
+        "playpause" => 164,
+        "prevsong" => 165,
+        "stopcd" => 166,
+        "calc" => 140,
+        "www" => 150,
+        "back_mail" => 158,
+        "mail" => 155,
+        _ => return None,
+    };
+    Some(code)
+}
+
+pub fn key_label(name: &str) -> String {
+    let lower = name.trim().to_ascii_lowercase();
+    let label = match lower.as_str() {
+        "ctrl" | "leftctrl" => "Ctrl".to_string(),
+        "shift" | "leftshift" => "Shift".to_string(),
+        "alt" | "leftalt" => "Alt".to_string(),
+        "altgr" | "rightalt" => "AltGr".to_string(),
+        "meta" | "super" | "leftmeta" => "Super".to_string(),
+        "rightctrl" => "Ctrl dir".to_string(),
+        "rightshift" => "Shift dir".to_string(),
+        "rightmeta" => "Super dir".to_string(),
+        "enter" => "Enter".to_string(),
+        "esc" | "escape" => "Esc".to_string(),
+        "tab" => "Tab".to_string(),
+        "backspace" => "Backspace".to_string(),
+        "delete" => "Delete".to_string(),
+        "insert" => "Insert".to_string(),
+        "home" => "Home".to_string(),
+        "end" => "End".to_string(),
+        "pageup" => "PgUp".to_string(),
+        "pagedown" => "PgDn".to_string(),
+        "up" => "↑".to_string(),
+        "down" => "↓".to_string(),
+        "left" => "←".to_string(),
+        "right" => "→".to_string(),
+        "space" => "Espaço".to_string(),
+        "capslock" => "Caps Lock".to_string(),
+        "mute" => "Mudo".to_string(),
+        "volumeup" => "Vol +".to_string(),
+        "volumedown" => "Vol −".to_string(),
+        "playpause" => "Play/Pause".to_string(),
+        "nextsong" => "Próxima".to_string(),
+        "prevsong" => "Anterior".to_string(),
+        "pause" => "Pause".to_string(),
+        "minus" => "−".to_string(),
+        "equal" => "=".to_string(),
+        "comma" => ",".to_string(),
+        "dot" => ".".to_string(),
+        "slash" => "/".to_string(),
+        "semicolon" => ";".to_string(),
+        "apostrophe" => "'".to_string(),
+        "grave" => "`".to_string(),
+        "backslash" => "\\".to_string(),
+        "leftbrace" => "[".to_string(),
+        "rightbrace" => "]".to_string(),
+        other if other.len() == 1 => other.to_ascii_uppercase(),
+        other if other.starts_with('f') && other[1..].chars().all(|c| c.is_ascii_digit()) => {
+            other.to_ascii_uppercase()
+        }
+        other => {
+            let mut chars = other.chars();
+            match chars.next() {
+                Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+                None => String::new(),
+            }
+        }
+    };
+    label
+}
+
+pub fn chord_label(keys: &[String]) -> String {
+    keys.iter()
+        .map(|k| key_label(k))
+        .collect::<Vec<_>>()
+        .join("+")
+}
+
+/// Tecla física e se precisa de Shift para um caractere imprimível no layout US.
+pub fn ascii_to_key(ch: char) -> Option<(u16, bool)> {
+    let (name, shift) = match ch {
+        'a'..='z' => (ch.to_string(), false),
+        'A'..='Z' => (ch.to_ascii_lowercase().to_string(), true),
+        '1' => ("1".into(), false),
+        '!' => ("1".into(), true),
+        '2' => ("2".into(), false),
+        '@' => ("2".into(), true),
+        '3' => ("3".into(), false),
+        '#' => ("3".into(), true),
+        '4' => ("4".into(), false),
+        '$' => ("4".into(), true),
+        '5' => ("5".into(), false),
+        '%' => ("5".into(), true),
+        '6' => ("6".into(), false),
+        '^' => ("6".into(), true),
+        '7' => ("7".into(), false),
+        '&' => ("7".into(), true),
+        '8' => ("8".into(), false),
+        '*' => ("8".into(), true),
+        '9' => ("9".into(), false),
+        '(' => ("9".into(), true),
+        '0' => ("0".into(), false),
+        ')' => ("0".into(), true),
+        ' ' => ("space".into(), false),
+        '-' => ("minus".into(), false),
+        '_' => ("minus".into(), true),
+        '=' => ("equal".into(), false),
+        '+' => ("equal".into(), true),
+        '[' => ("leftbrace".into(), false),
+        '{' => ("leftbrace".into(), true),
+        ']' => ("rightbrace".into(), false),
+        '}' => ("rightbrace".into(), true),
+        '\\' => ("backslash".into(), false),
+        '|' => ("backslash".into(), true),
+        ';' => ("semicolon".into(), false),
+        ':' => ("semicolon".into(), true),
+        '\'' => ("apostrophe".into(), false),
+        '"' => ("apostrophe".into(), true),
+        '`' => ("grave".into(), false),
+        '~' => ("grave".into(), true),
+        ',' => ("comma".into(), false),
+        '<' => ("comma".into(), true),
+        '.' => ("dot".into(), false),
+        '>' => ("dot".into(), true),
+        '/' => ("slash".into(), false),
+        '?' => ("slash".into(), true),
+        '\n' => ("enter".into(), false),
+        '\t' => ("tab".into(), false),
+        _ => return None,
+    };
+    key_code(&name).map(|code| (code, shift))
+}
+
+/// Posição do botão na lista de 7 botões que a interface mostra.
+pub const BUTTONS: [(&str, &str, &str, u16); 7] = [
+    ("left", "Botão esquerdo", "Esquerdo", 272),
+    ("right", "Botão direito", "Direito", 273),
+    ("middle", "Botão do meio", "Meio", 274),
+    ("side", "Botão lateral 4", "Lateral 4", 275),
+    ("extra", "Botão lateral 5", "Lateral 5", 276),
+    ("wheel_up", "Roda para cima", "Roda ↑", 0),
+    ("wheel_down", "Roda para baixo", "Roda ↓", 0),
+];
+
+pub fn slot_label(slot: &str) -> &'static str {
+    BUTTONS
+        .iter()
+        .find(|b| b.0 == slot)
+        .map(|b| b.1)
+        .unwrap_or("Botão")
+}
+
+pub fn slot_from_evdev_code(code: u16) -> Option<&'static str> {
+    match code {
+        272 => Some("left"),
+        273 => Some("right"),
+        274 => Some("middle"),
+        275 => Some("side"),
+        276 | 277 | 278 | 279 => Some("extra"),
+        _ => None,
+    }
+}
