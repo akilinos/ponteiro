@@ -1,7 +1,25 @@
-# Contributing / Como contribuir
+# Como contribuir
 
-English and Portuguese are welcome. To reproduce a mapping problem, include the Linux distribution, desktop, X11 or Wayland, mouse model, chosen button, expected result and observed result. Remove usernames, serial numbers, window titles and personal commands. Never attach your full config.
+Contribuições e relatos de problemas são bem-vindos.
 
-Aceitamos relatos em português. Informe distribuição, ambiente gráfico, X11 ou Wayland, modelo do mouse, botão, resultado esperado e observado. Remova nomes pessoais, números de série, títulos de janelas e comandos privados. Nunca anexe a configuração completa.
+## Relatar um problema
 
-Run `cargo test --workspace --locked` before a pull request. Add a regression test for fixes. Mark hardware checks separately from simulated events.
+Para reproduzir uma falha no remapeamento, informe:
+
+- A distribuição Linux e sua versão.
+- O ambiente gráfico e a sessão utilizada (X11 ou Wayland).
+- O modelo do mouse e o botão selecionado.
+- O comportamento esperado e o resultado observado.
+- Os passos necessários para reproduzir o problema.
+
+Antes de publicar, remova nomes de usuário, números de série, títulos de janelas e comandos privados dos registros. Não anexe seu arquivo completo de configuração.
+
+## Enviar uma alteração
+
+Execute os testes antes de abrir uma solicitação de integração (*pull request*):
+
+```sh
+cargo test --workspace --locked
+```
+
+Inclua um teste de regressão para correções de comportamento. Identifique separadamente os resultados obtidos com dispositivos físicos e aqueles obtidos por eventos simulados.

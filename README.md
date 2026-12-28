@@ -1,16 +1,24 @@
 # Ponteiro
 
-[Português](README.pt-BR.md) · [Releases](https://github.com/akilinos/ponteiro/releases) · [Contribute](CONTRIBUTING.md) · [MIT](LICENSE)
+Remapeamento de botões do mouse no Linux, com atalhos, perfis por aplicativo e macros.
 
-Give a mouse button a different job in each Linux app. For example, keep Back in your browser and use the same side button for Undo in an editor. Ponteiro pairs a Rust desktop editor with a local input service. The interface is in Brazilian Portuguese.
+[Versões e downloads](https://github.com/akilinos/ponteiro/releases) · [Como contribuir](CONTRIBUTING.md) · [Licença MIT](LICENSE)
 
-![Mapping a mouse button in Ponteiro](docs/mapeamento.png)
+O Ponteiro combina um aplicativo desktop desenvolvido em Rust com um serviço local de entrada. Um mesmo botão lateral pode voltar uma página no navegador e desfazer uma alteração em um editor, conforme o perfil selecionado.
 
-[Profiles](docs/perfis.png) · [Macro editor](docs/macros.png)
+![Mapeamento de botões no Ponteiro](docs/mapeamento.png)
 
-## Try the preview
+[Perfis](docs/perfis.png) · [Editor de macros](docs/macros.png)
 
-Use a Linux desktop with a recent stable Rust toolchain, a C linker and pkg-config. On Debian or Ubuntu install build-essential, pkg-config, libwayland-dev and libxkbcommon-dev. For a prebuilt archive, extract it and run the last two commands from its directory.
+## Recursos
+
+- Remapeamento dos botões extras do mouse para diferentes ações e atalhos.
+- Perfis de configuração por aplicativo, com seleção manual ou troca automática quando disponível.
+- Macros que combinam ações e intervalos.
+
+## Instalação
+
+Para compilar a partir do código-fonte, utilize uma versão estável recente do Rust, um compilador C e o `pkg-config`. No Debian ou Ubuntu, instale também `build-essential`, `libwayland-dev` e `libxkbcommon-dev`.
 
 ```sh
 git clone https://github.com/akilinos/ponteiro.git
@@ -19,14 +27,28 @@ cd ponteiro
 ~/.local/bin/ponteiro
 ```
 
-1. Open **Perfis** and choose a profile. In **Mapeamento**, choose a side button and record a shortcut. Keep your primary click unchanged. **Macros** lets you combine actions and delays.
-2. Check device access below. Keep a terminal available and run `~/.local/bin/ponteirod` in the foreground. It grabs the first detected mouse. Try your shortcut in a disposable document. Press Ctrl+C in the terminal to release the device.
-3. Alternatively, use **Ajustes → Iniciar serviço** and **Parar serviço**. Run only one service instance. Stop it before uninstalling with `./install.sh --uninstall`. Settings are preserved.
+Se preferir o pacote pré-compilado, consulte [Versões e downloads](https://github.com/akilinos/ponteiro/releases), extraia o arquivo e execute as duas últimas linhas dentro da pasta extraída.
 
-## Access and limitations
+## Primeiros passos
 
-The editor can be explored without starting the service. Remapping requires access to the mouse event device under `/dev/input` and to `/dev/uinput`. Use device-specific permissions from your distribution. Broad input access can expose keystrokes. Never run the editor or service as root. Installation changes no device permissions.
+1. Em **Perfis**, selecione um perfil. Em **Mapeamento**, escolha um botão lateral e grave um atalho. Preserve a função do clique principal. Em **Macros**, combine ações e intervalos.
+2. Confira as permissões descritas abaixo. Em um terminal, execute `~/.local/bin/ponteirod`. O serviço assume o controle exclusivo do primeiro mouse detectado. Teste o atalho em um documento descartável. Pressione **Ctrl+C** no terminal para liberar o dispositivo.
+3. Como alternativa, use **Ajustes → Iniciar serviço** e **Parar serviço**. Mantenha apenas uma instância do serviço em execução.
 
-Treat profiles like scripts. Actions can execute shell commands as your user. Keep `~/.config/ponteiro/config.json` private (or the equivalent under XDG_CONFIG_HOME).
+Para desinstalar, encerre o serviço e execute `./install.sh --uninstall`. As configurações são preservadas.
 
-Automatic profile switching uses xprop on X11. On Wayland use manual selection when the compositor restricts focus detection. This preview has automated tests but hardware and desktop compatibility still need field testing. Screenshots show example settings.
+## Permissões e segurança
+
+É possível explorar o aplicativo sem iniciar o serviço. O remapeamento requer acesso ao dispositivo do mouse em `/dev/input` e a `/dev/uinput`. Prefira permissões específicas por dispositivo, conforme sua distribuição. O acesso amplo aos dispositivos de entrada pode expor teclas digitadas. Não execute o aplicativo nem o serviço como administrador (*root*). O instalador não modifica as permissões dos dispositivos.
+
+Perfis podem executar comandos com as permissões do usuário. Revise configurações recebidas de terceiros e mantenha privado o arquivo `~/.config/ponteiro/config.json` (ou o equivalente definido por `XDG_CONFIG_HOME`).
+
+## Compatibilidade e estado do projeto
+
+No X11, a troca automática de perfis utiliza `xprop`. No Wayland, use a seleção manual de perfil quando o compositor restringir a identificação da janela ativa.
+
+Esta é uma versão preliminar com testes automatizados. A compatibilidade com diferentes dispositivos físicos e ambientes gráficos ainda requer validação. As imagens exibem configurações de exemplo.
+
+## Contribuições
+
+Consulte o [guia de contribuição](CONTRIBUTING.md) para relatar problemas ou enviar melhorias.
