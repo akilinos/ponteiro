@@ -12,7 +12,7 @@ use evdev::uinput::VirtualDevice;
 use evdev::{AttributeSet, Device, EventType, InputEvent, KeyCode, RelativeAxisCode};
 use ponteiro_core::discover::{escanear_mouses, MouseInfo, NOME_VIRTUAL};
 use ponteiro_core::model::{builtin_keys, Action, Behavior, Binding, Config, MacroStep};
-use ponteiro_core::runtime::{escrever_status, ler_pedido_troca, Status};
+use ponteiro_core::runtime::{escrever_status, consumir_pedido_troca, PedidoTroca, Status};
 use ponteiro_core::storage::{config_path, load_or_create};
 use ponteiro_core::{ascii_to_key, key_code, slot_from_evdev_code};
 
@@ -22,7 +22,7 @@ struct Compartilhado {
     config: Config,
     perfil_ativo: String,
     layer: u8,
-    modo_janela: String,
+    modo_janela: ModoJanela,
     dispositivo: Option<String>,
     no: Option<String>,
     botoes: usize,
@@ -36,7 +36,7 @@ fn main() {
         perfil_ativo: cfg.ajustes.perfil_ativo.clone(),
         config: cfg,
         layer: 1,
-        modo_janela: modo.1,
+        modo_janela: modo,
         dispositivo: None,
         no: None,
         botoes: 0,
@@ -62,15 +62,10 @@ fn main() {
                 no: None,
                 botoes: 0,
                 perfil_ativo: Some(guard.perfil_ativo.clone()),
-                modo_janela: guard.modo_janela.clone(),
+                modo_janela: guard.modo_janela.descricao().into(),
             });
             drop(guard);
             thread::sleep(Duration::from_millis(1500));
-            if let Ok(text) = fs::read_to_string(config_path()) {
-                if let Ok(novo) = serde_json::from_str::<Config>(&text) {
-                    shared.lock().unwrap().config = novo;
-                }
-            }
             continue;
         };
         if let Err(e) = rodar_dispositivo(&info, &shared) {
@@ -96,79 +91,107 @@ fn status_atual(guard: &Compartilhado) -> Status {
         no: guard.no.clone(),
         botoes: guard.botoes,
         perfil_ativo: Some(guard.perfil_ativo.clone()),
-        modo_janela: guard.modo_janela.clone(),
+        modo_janela: guard.modo_janela.descricao().into(),
     }
 }
 
-fn detectar_modo() -> (String, String) {
-    let tipo = std::env::var("XDG_SESSION_TYPE").unwrap_or_default();
-    let tem_display = std::env::var("DISPLAY").map(|v| !v.is_empty()).unwrap_or(false);
-    if tipo.eq_ignore_ascii_case("x11") && tem_display {
-        ("x11".into(), "janela ativa via X11".into())
-    } else if tipo.eq_ignore_ascii_case("wayland") {
-        ("wayland".into(), "Wayland: troca automática limitada pelo compositor".into())
+// O modo técnico não é o texto traduzido exibido na interface.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ModoJanela { X11, Wayland, Manual }
+
+impl ModoJanela {
+    fn descricao(self) -> &'static str {
+        match self {
+            Self::X11 => "janela ativa via X11",
+            Self::Wayland => "Wayland: troca automática limitada pelo compositor",
+            Self::Manual => "sem sessão gráfica detectada",
+        }
+    }
+}
+
+fn modo_da_sessao(tipo: &str, tem_display: bool, tem_wayland: bool) -> ModoJanela {
+    if tipo.eq_ignore_ascii_case("wayland") || (!tipo.eq_ignore_ascii_case("x11") && tem_wayland) {
+        ModoJanela::Wayland
     } else if tem_display {
-        ("x11".into(), "janela ativa via X11".into())
+        ModoJanela::X11
     } else {
-        ("manual".into(), "sem sessão gráfica detectada".into())
+        ModoJanela::Manual
+    }
+}
+
+fn detectar_modo() -> ModoJanela {
+    let tipo = std::env::var("XDG_SESSION_TYPE").unwrap_or_default();
+    let tem_display = std::env::var("DISPLAY").is_ok_and(|v| !v.is_empty());
+    let tem_wayland = std::env::var("WAYLAND_DISPLAY").is_ok_and(|v| !v.is_empty());
+    modo_da_sessao(&tipo, tem_display, tem_wayland)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct Janela { id: String, classe: String }
+
+fn aplicar_troca(guard: &mut Compartilhado, pedido: Option<PedidoTroca>, janela: Option<Janela>) {
+    // Uma seleção explícita vence uma mudança de foco observada no mesmo
+    // ciclo. A próxima janela diferente volta a acionar o perfil automático.
+    let manual = pedido.filter(|p| guard.config.perfil(&p.perfil).is_some());
+    if let Some(janela) = janela {
+        if guard.ultima_janela.as_deref() != Some(janela.id.as_str()) {
+            guard.ultima_janela = Some(janela.id);
+            if manual.is_none() {
+                let candidato = guard.config.perfis.iter().find(|p| p.automatico &&
+                    p.classes.iter().any(|c| !c.trim().is_empty() && janela.classe.contains(&c.trim().to_ascii_lowercase())));
+                guard.perfil_ativo = candidato.map(|p| p.id.clone())
+                    .unwrap_or_else(|| guard.config.perfil_ativo().id.clone());
+            }
+        }
+    }
+    if let Some(pedido) = manual {
+        guard.perfil_ativo = pedido.perfil;
     }
 }
 
 fn sincronizar(shared: &Arc<Mutex<Compartilhado>>) {
+    let modo = shared.lock().unwrap().modo_janela;
+    // Não mantenha o mutex de entrada durante a consulta externa ao X11.
+    let janela = if modo == ModoJanela::X11 { janela_ativa_x11() } else { None };
+    let novo = fs::read_to_string(config_path()).ok()
+        .and_then(|text| serde_json::from_str::<Config>(&text).ok())
+        .filter(|cfg| !cfg.perfis.is_empty());
+    let pedido = consumir_pedido_troca();
     let mut guard = shared.lock().unwrap();
-    if let Ok(text) = fs::read_to_string(config_path()) {
-        if let Ok(novo) = serde_json::from_str::<Config>(&text) {
-            if novo != guard.config {
-                guard.config = novo;
-                if guard.config.perfil(&guard.perfil_ativo).is_none() {
-                    guard.perfil_ativo = guard.config.ajustes.perfil_ativo.clone();
-                }
+    if let Some(novo) = novo {
+        if novo != guard.config {
+            guard.config = novo;
+            if guard.config.perfil(&guard.perfil_ativo).is_none() {
+                guard.perfil_ativo = guard.config.perfil_ativo().id.clone();
             }
         }
     }
-    if let Some(pedido) = ler_pedido_troca() {
-        if guard.config.perfil(&pedido.perfil).is_some() && guard.perfil_ativo != pedido.perfil {
-            guard.perfil_ativo = pedido.perfil;
-        }
-    }
-    if guard.modo_janela == "x11" {
-        if let Some(classe) = janela_ativa_x11() {
-            // Só troca o perfil quando a janela em foco muda, para não desfazer
-            // uma escolha manual feita na interface enquanto o foco continua igual.
-            if guard.ultima_janela.as_deref() != Some(classe.as_str()) {
-                guard.ultima_janela = Some(classe.clone());
-                let candidato = guard
-                    .config
-                    .perfis
-                    .iter()
-                    .find(|p| p.automatico && p.classes.iter().any(|c| !c.is_empty() && classe.contains(&c.to_ascii_lowercase())))
-                    .map(|p| p.id.clone());
-                if let Some(id) = candidato {
-                    guard.perfil_ativo = id;
-                } else {
-                    guard.perfil_ativo = guard.config.ajustes.perfil_ativo.clone();
-                }
-            }
-        }
-    }
+    aplicar_troca(&mut guard, pedido, janela);
     escrever_status(&status_atual(&guard));
 }
 
-fn janela_ativa_x11() -> Option<String> {
+fn id_janela_x11(saida: &str) -> Option<String> {
+    let id = saida.split('#').nth(1)?.trim().split(',').next()?.trim();
+    let numero = u64::from_str_radix(id.strip_prefix("0x")?, 16).ok()?;
+    (numero != 0).then(|| format!("0x{numero:x}"))
+}
+
+fn classe_janela_x11(saida: &str) -> Option<String> {
+    let (campo, valor) = saida.split_once('=')?;
+    if campo.trim() != "WM_CLASS(STRING)" { return None; }
+    let valor = valor.trim();
+    (!valor.is_empty() && valor.starts_with('"') && valor.ends_with('"'))
+        .then(|| valor.to_ascii_lowercase())
+}
+
+fn janela_ativa_x11() -> Option<Janela> {
     let saida = Command::new("xprop").args(["-root", "_NET_ACTIVE_WINDOW"]).output().ok()?;
-    if !saida.status.success() {
-        return None;
-    }
-    let texto = String::from_utf8_lossy(&saida.stdout);
-    let id = texto.split('#').nth(1)?.trim().split(',').next()?.trim().to_string();
-    if id.is_empty() || id == "0x0" {
-        return None;
-    }
+    if !saida.status.success() { return None; }
+    let id = id_janela_x11(&String::from_utf8_lossy(&saida.stdout))?;
     let saida = Command::new("xprop").args(["-id", &id, "WM_CLASS"]).output().ok()?;
-    if !saida.status.success() {
-        return None;
-    }
-    Some(String::from_utf8_lossy(&saida.stdout).to_ascii_lowercase())
+    if !saida.status.success() { return None; }
+    let classe = classe_janela_x11(&String::from_utf8_lossy(&saida.stdout))?;
+    Some(Janela { id, classe })
 }
 
 fn montar_virtual() -> io::Result<Vdev> {
@@ -302,8 +325,24 @@ fn tratar_botao(
         shared.lock().unwrap().layer = 1;
         return Ok(());
     }
+    // Na soltura, não consulte o perfil atual: ele pode ter mudado
+    // desde o pressionamento. Solte os códigos registrados originalmente.
+    if value == 0 {
+        if let Some(flag) = repeat_flags.remove(slot) {
+            flag.store(true, Ordering::SeqCst);
+        }
+        if deve_soltar_no_release(toggles, slot) {
+            soltar_chaves(vdev, held_keys, slot)?;
+        }
+        return Ok(());
+    }
     let (binding, _) = binding_para(shared, slot);
     if value == 1 {
+        // Um toggle antigo nunca deve ser confundido com o novo mapeamento.
+        if toggles.remove(slot).unwrap_or(false) {
+            soltar_chaves(vdev, held_keys, slot)?;
+            if binding.comportamento == Behavior::Toggle { return Ok(()); }
+        }
         if binding.acao == Action::Layer2Hold {
             *layer2_slot = Some(slot);
             shared.lock().unwrap().layer = 2;
@@ -333,31 +372,22 @@ fn tratar_botao(
                 });
             }
             Behavior::Toggle => {
-                let ligado = toggles.entry(slot.to_string()).or_insert(false);
-                if *ligado {
-                    *ligado = false;
-                    soltar_chaves(vdev, held_keys, slot)?;
-                } else {
-                    *ligado = true;
-                    if let Some(codes) = codigos_pressionar(&binding.acao) {
-                        let mut guard = vdev.lock().unwrap();
-                        for c in &codes {
-                            emit_key(&mut guard, *c, 1)?;
-                        }
-                        held_keys.insert(slot, codes);
+                if let Some(codes) = codigos_pressionar(&binding.acao) {
+                    let mut guard = vdev.lock().unwrap();
+                    for c in &codes {
+                        emit_key(&mut guard, *c, 1)?;
                     }
+                    held_keys.insert(slot, codes);
+                    toggles.insert(slot.to_string(), true);
                 }
             }
         }
-    } else if value == 0 {
-        if let Some(flag) = repeat_flags.remove(slot) {
-            flag.store(true, Ordering::SeqCst);
-        }
-        if binding.comportamento != Behavior::Toggle {
-            soltar_chaves(vdev, held_keys, slot)?;
-        }
     }
     Ok(())
+}
+
+fn deve_soltar_no_release(toggles: &HashMap<String, bool>, slot: &str) -> bool {
+    !toggles.get(slot).copied().unwrap_or(false)
 }
 
 fn nomes_pressionar(acao: &Action) -> Option<Vec<String>> {
@@ -656,4 +686,81 @@ fn digitar(vdev: &mut VirtualDevice, texto: &str) -> io::Result<()> {
         thread::sleep(Duration::from_millis(6));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod testes_perfis {
+    use super::*;
+
+    fn estado(modo: ModoJanela) -> Compartilhado {
+        Compartilhado { config: ponteiro_core::config_padrao(), perfil_ativo: "desktop".into(),
+            layer: 1, modo_janela: modo, dispositivo: None, no: None, botoes: 0, ultima_janela: None }
+    }
+    fn janela(id: &str, classe: &str) -> Option<Janela> {
+        Some(Janela { id: id.into(), classe: classe.into() })
+    }
+
+    #[test]
+    fn modo_tecnico_e_rotulo_sao_distintos() {
+        assert_eq!(modo_da_sessao("x11", true, false), ModoJanela::X11);
+        assert_eq!(modo_da_sessao("wayland", true, true), ModoJanela::Wayland);
+        assert_eq!(modo_da_sessao("", true, true), ModoJanela::Wayland);
+        assert_eq!(modo_da_sessao("", false, false), ModoJanela::Manual);
+        assert_eq!(status_atual(&estado(ModoJanela::X11)).modo_janela, "janela ativa via X11");
+    }
+
+    #[test]
+    fn foco_alterna_perfis_e_retorna_ao_padrao() {
+        let mut e = estado(ModoJanela::X11);
+        aplicar_troca(&mut e, None, janela("0x1", "firefox"));
+        assert_eq!(e.perfil_ativo, "navegador");
+        aplicar_troca(&mut e, None, janela("0x2", "krita"));
+        assert_eq!(e.perfil_ativo, "edicao");
+        aplicar_troca(&mut e, None, janela("0x3", "app-desconhecido"));
+        assert_eq!(e.perfil_ativo, "desktop");
+    }
+
+    #[test]
+    fn escolha_manual_vence_ciclo_e_dura_ate_nova_janela() {
+        let mut e = estado(ModoJanela::X11);
+        aplicar_troca(&mut e, Some(PedidoTroca { perfil: "edicao".into() }), janela("0x1", "firefox"));
+        assert_eq!(e.perfil_ativo, "edicao");
+        aplicar_troca(&mut e, None, janela("0x1", "firefox"));
+        assert_eq!(e.perfil_ativo, "edicao");
+        aplicar_troca(&mut e, None, janela("0x2", "firefox"));
+        assert_eq!(e.perfil_ativo, "navegador");
+    }
+
+    #[test]
+    fn recusa_pedido_invalido_e_respeita_perfil_manual() {
+        let mut e = estado(ModoJanela::X11);
+        e.config.perfil_mut("navegador").unwrap().automatico = false;
+        aplicar_troca(&mut e, Some(PedidoTroca { perfil: "inexistente".into() }), janela("0x1", "firefox"));
+        assert_eq!(e.perfil_ativo, "desktop");
+        aplicar_troca(&mut e, Some(PedidoTroca { perfil: "edicao".into() }), None);
+        aplicar_troca(&mut e, None, None);
+        assert_eq!(e.perfil_ativo, "edicao");
+    }
+
+    #[test]
+    fn soltura_depende_do_estado_original_nao_do_novo_perfil() {
+        let mut toggles = HashMap::new();
+        // Atalho comum pressionado, ainda que o novo mapeamento seja Toggle.
+        assert!(deve_soltar_no_release(&toggles, "side"));
+        toggles.insert("side".into(), true);
+        // Toggle efetivamente ativo continua até desativação explícita.
+        assert!(!deve_soltar_no_release(&toggles, "side"));
+        assert!(deve_soltar_no_release(&toggles, "extra"));
+        toggles.remove("side");
+        assert!(deve_soltar_no_release(&toggles, "side"));
+    }
+
+    #[test]
+    fn interpreta_apenas_respostas_x11_validas() {
+        assert_eq!(id_janela_x11("_NET_ACTIVE_WINDOW(WINDOW): window id # 0x00ab"), Some("0xab".into()));
+        for invalido in ["nada", "# 0x0", "# --help", "# 0xZZ"] { assert_eq!(id_janela_x11(invalido), None); }
+        assert_eq!(classe_janela_x11("WM_CLASS(STRING) = \"Navigator\", \"Firefox\""), Some("\"navigator\", \"firefox\"".into()));
+        assert_eq!(classe_janela_x11("WM_CLASS: not found."), None);
+        assert_eq!(classe_janela_x11("OTHER = \"firefox\""), None);
+    }
 }
