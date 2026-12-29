@@ -32,10 +32,21 @@ Se preferir o pacote pré-compilado, consulte [Versões e downloads](https://git
 ## Primeiros passos
 
 1. Em **Perfis**, selecione um perfil. Em **Mapeamento**, escolha um botão lateral e grave um atalho. Preserve a função do clique principal. Em **Macros**, combine ações e intervalos.
-2. Confira as permissões descritas abaixo. Em um terminal, execute `~/.local/bin/ponteirod`. O serviço assume o controle exclusivo do primeiro mouse detectado. Teste o atalho em um documento descartável. Pressione **Ctrl+C** no terminal para liberar o dispositivo.
-3. Como alternativa, use **Ajustes → Iniciar serviço** e **Parar serviço**. Mantenha apenas uma instância do serviço em execução.
+2. Na **Mesa**, clique em **Detectar meu mouse** e escolha um dispositivo da lista. A descoberta só consulta metadados; não captura cliques. Se não houver mouse compatível, ainda é possível editar perfis e macros.
+3. Clique em **Abrir controle da sessão**. Confira o nome e o identificador do mouse antes de pressionar **Iniciar remapeamento neste mouse**. Somente quando o estado mudar para **Remapeamento ativo** a captura foi confirmada. Teste num documento descartável e clique em **Funcionou: manter remapeamento** em até 15 segundos. Sem confirmação, o controle retorna automaticamente.
+4. Minimize a janela para usar os mapeamentos em segundo plano. Para desativar, use **Parar e liberar mouse** ou feche a janela. Se o dispositivo for desconectado, a sessão termina; outro mouse nunca é selecionado automaticamente.
+
+Não há unidade systemd, bandeja ou início automático neste candidato. Execute a interface `ponteiro` mantendo `ponteirod-sessao-v1` da mesma compilação ao lado dela. Não misture com o serviço de versões anteriores. Se um serviço antigo já estiver ativo, encerre-o antes de usar esta versão.
 
 Para desinstalar, encerre o serviço e execute `./install.sh --uninstall`. As configurações são preservadas.
+
+## Migração de versões antigas
+
+O daemon anterior chamava-se `ponteirod` e podia escolher o primeiro mouse sozinho. O novo **não o remove, não o para e não inicia os dois juntos**. Antes de instalar ou iniciar uma sessão, a verificação recusa o processo, o binário ou a unidade antiga nos locais usuais. A interface ainda pode abrir para editar configurações sem captura.
+
+1. Se você habilitou a unidade antiga, confira `systemctl --user status ponteirod.service`. Para desativá-la por sua decisão, use `systemctl --user disable --now ponteirod.service`. Se a iniciou num terminal, encerre-a nesse terminal.
+2. Mova o binário antigo `~/.local/bin/ponteirod`, a unidade antiga e eventuais atalhos de autoinício para uma pasta de backup fora do PATH e dos diretórios de autoinício. Não mova seus perfis nem o seu `config.json`. Se você usou systemd, execute `systemctl --user daemon-reload`.
+3. Rode `./ponteirod-sessao-v1 --verificar-migracao` na pasta do pacote. Esse diagnóstico não abre o mouse, não instala nada e retorna zero se não encontrar vestígios nos locais verificados. Um daemon renomeado ou agendador personalizado exige conferência manual. Não volte a iniciar o processo antigo.
 
 ## Permissões e segurança
 
@@ -47,7 +58,7 @@ Perfis podem executar comandos com as permissões do usuário. Revise configura�
 
 No X11, a troca automática de perfis utiliza `xprop`. No Wayland, use a seleção manual de perfil quando o compositor restringir a identificação da janela ativa.
 
-Esta é uma versão preliminar com testes automatizados. A compatibilidade com diferentes dispositivos físicos e ambientes gráficos ainda requer validação. As imagens exibem configurações de exemplo.
+Esta é uma versão preliminar com testes automatizados. A rolagem vertical remapeada preserva direção e magnitude em testes sintéticos. A entrega dos pares discreto/alta resolução no mesmo quadro de hardware ainda não está validada. A compatibilidade com diferentes dispositivos físicos e ambientes gráficos ainda requer validação. As imagens exibem configurações de exemplo.
 
 ## Contribuições
 

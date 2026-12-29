@@ -1,6 +1,7 @@
 pub mod discover;
 pub mod keys;
 pub mod model;
+pub mod protocolo;
 pub mod runtime;
 pub mod storage;
 

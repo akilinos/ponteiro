@@ -117,8 +117,9 @@ impl App {
         match &self.deteccao {
             Deteccao::Conectado(m) => (format!("{} · {} botões", m.nome, m.botoes), OK),
             Deteccao::Procurando { .. } => ("Procurando dispositivos…".into(), WARN),
+            Deteccao::Escolher(_) => ("Escolha um mouse".into(), WARN),
             Deteccao::Erro { .. } => ("Nenhum mouse detectado".into(), DANGER),
-            Deteccao::Desconectado => ("Mouse desconectado".into(), MUTED),
+            Deteccao::Desconectado => ("Nenhum mouse selecionado".into(), MUTED),
         }
     }
 
