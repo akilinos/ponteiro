@@ -40,6 +40,14 @@ Não há unidade systemd, bandeja ou início automático neste candidato. Execut
 
 Para desinstalar, encerre o serviço e execute `./install.sh --uninstall`. As configurações são preservadas.
 
+## Migração de versões antigas
+
+O daemon anterior chamava-se `ponteirod` e podia escolher o primeiro mouse sozinho. O novo **não o remove, não o para e não inicia os dois juntos**. Antes de instalar ou iniciar uma sessão, a verificação recusa o processo, o binário ou a unidade antiga nos locais usuais. A interface ainda pode abrir para editar configurações sem captura.
+
+1. Se você habilitou a unidade antiga, confira `systemctl --user status ponteirod.service`. Para desativá-la por sua decisão, use `systemctl --user disable --now ponteirod.service`. Se a iniciou num terminal, encerre-a nesse terminal.
+2. Mova o binário antigo `~/.local/bin/ponteirod`, a unidade antiga e eventuais atalhos de autoinício para uma pasta de backup fora do PATH e dos diretórios de autoinício. Não mova seus perfis nem o seu `config.json`. Se você usou systemd, execute `systemctl --user daemon-reload`.
+3. Rode `./ponteirod-sessao-v1 --verificar-migracao` na pasta do pacote. Esse diagnóstico não abre o mouse, não instala nada e retorna zero se não encontrar vestígios nos locais verificados. Um daemon renomeado ou agendador personalizado exige conferência manual. Não volte a iniciar o processo antigo.
+
 ## Permissões e segurança
 
 É possível explorar o aplicativo sem iniciar o serviço. O remapeamento requer acesso ao dispositivo do mouse em `/dev/input` e a `/dev/uinput`. Prefira permissões específicas por dispositivo, conforme sua distribuição. O acesso amplo aos dispositivos de entrada pode expor teclas digitadas. Não execute o aplicativo nem o serviço como administrador (*root*). O instalador não modifica as permissões dos dispositivos.
@@ -50,7 +58,7 @@ Perfis podem executar comandos com as permissões do usuário. Revise configura�
 
 No X11, a troca automática de perfis utiliza `xprop`. No Wayland, use a seleção manual de perfil quando o compositor restringir a identificação da janela ativa.
 
-Esta é uma versão preliminar com testes automatizados. A compatibilidade com diferentes dispositivos físicos e ambientes gráficos ainda requer validação. As imagens exibem configurações de exemplo.
+Esta é uma versão preliminar com testes automatizados. A rolagem vertical remapeada preserva direção e magnitude em testes sintéticos. A entrega dos pares discreto/alta resolução no mesmo quadro de hardware ainda não está validada. A compatibilidade com diferentes dispositivos físicos e ambientes gráficos ainda requer validação. As imagens exibem configurações de exemplo.
 
 ## Contribuições
 

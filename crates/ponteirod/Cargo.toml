@@ -12,3 +12,4 @@ path = "src/main.rs"
 ponteiro-core = { path = "../ponteiro-core" }
 evdev = "0.13"
 serde_json = "1"
+libc = "0.2"

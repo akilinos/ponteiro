@@ -201,6 +201,8 @@ impl App {
             if let Some(filho) = self.sessao.as_mut() {
                 if let Ok(Some(saida)) = filho.try_wait() {
                     self.mensagem_sessao = if saida.success() { "Sessão encerrada. O Ponteiro não está remapeando.".into() }
+                        else if saida.code() == Some(73) { "Serviço antigo detectado. O remapeamento não foi iniciado. Veja Migração no guia do Ponteiro.".into() }
+                        else if saida.code() == Some(65) { "O perfil salvo não confere com a janela. O mouse não foi capturado. Reabra o aplicativo e revise o perfil.".into() }
                         else if saida.code() == Some(75) { "Sem confirmação em 15 segundos. O mouse foi liberado automaticamente.".into() }
                         else if saida.code() == Some(13) { "Sem permissão para o mouse ou o dispositivo virtual. A sessão terminou. Confira as permissões por dispositivo.".into() }
                         else { "A sessão terminou. Confira a conexão, as permissões e se outra instância está ativa; depois detecte novamente.".into() };

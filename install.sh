@@ -12,6 +12,7 @@ if [ -f Cargo.toml ]; then
 else
     src=.
 fi
+"$src/ponteirod-sessao-v1" --verificar-migracao
 mkdir -p "$dest"
 for tool in ponteiro ponteirod-sessao-v1; do
     install -m 755 "$src/$tool" "$dest/$tool"

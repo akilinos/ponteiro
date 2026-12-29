@@ -1253,13 +1253,24 @@ impl App {
 
     fn iniciar_servico(&mut self) {
         if self.sessao.is_some() { return; }
-        let Some(m) = self.mouse_conectado() else { return; };
+        let Some(m) = self.mouse_conectado().cloned() else { return; };
+        let pacote = match ponteiro_core::protocolo::pacote(&self.cfg)
+            .and_then(|bytes| ponteiro_core::storage::save(&self.cfg).map(|_| bytes)) {
+            Ok(p) => p,
+            Err(e) => { self.mensagem_sessao = format!("Não foi possível salvar o perfil. Sessão não iniciada: {e}"); return; }
+        };
         // Nome versionado impede executar por engano o daemon legado, que ignorava
         // argumentos e capturava o primeiro dispositivo ao abrir.
         let bin = std::env::current_exe().map(|p| p.with_file_name("ponteirod-sessao-v1"));
         match bin.and_then(|p| Command::new(p).arg("--sessao").arg(&m.caminho).arg(&m.instancia)
             .stdin(Stdio::piped()).spawn()) {
-            Ok(filho) => {
+            Ok(mut filho) => {
+                if !filho.stdin.as_mut().is_some_and(|c| c.write_all(&pacote).is_ok()) {
+                    drop(filho.stdin.take());
+                    let _ = filho.wait();
+                    self.mensagem_sessao = "Falha ao confirmar a configuração com o serviço. A sessão não foi iniciada.".into();
+                    return;
+                }
                 self.mensagem_sessao.clear();
                 self.sessao_confirmada = false;
                 self.sessao = Some(filho);

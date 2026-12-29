@@ -1,10 +1,11 @@
+mod migracao;
 mod sessao;
 
 use std::collections::HashMap;
 use std::fs;
 use std::io;
 use std::io::Write;
-use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
+use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -17,7 +18,7 @@ use evdev::{AttributeSet, Device, EventType, InputEvent, KeyCode, RelativeAxisCo
 use ponteiro_core::discover::{abrir_escolhido, MouseInfo, NOME_VIRTUAL};
 use ponteiro_core::model::{builtin_keys, Action, Behavior, Binding, Config, MacroStep};
 use ponteiro_core::runtime::{escrever_status, consumir_pedido_troca, PedidoTroca, Status};
-use ponteiro_core::storage::{config_path, load_or_create};
+use ponteiro_core::storage::config_path;
 use ponteiro_core::{ascii_to_key, key_code, slot_from_evdev_code};
 
 type Vdev = Arc<Mutex<VirtualDevice>>;
@@ -36,18 +37,27 @@ struct Compartilhado {
 fn main() {
     if let Err(e) = iniciar() {
         eprintln!("Ponteiro: {e}");
-        std::process::exit(if e.kind() == io::ErrorKind::PermissionDenied { 13 } else { 1 });
+        std::process::exit(match e.kind() {
+            io::ErrorKind::PermissionDenied => 13,
+            io::ErrorKind::AlreadyExists => 73,
+            io::ErrorKind::InvalidData => 65,
+            _ => 1,
+        });
     }
 }
 
 fn iniciar() -> io::Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
+    if args == ["--verificar-migracao"] { return migracao::verificar(); }
     let [modo, no, instancia] = args.as_slice() else {
         return Err(io::Error::other("Abra o aplicativo Ponteiro. Detecte e selecione um mouse antes de iniciar."));
     };
     if modo != "--sessao" || !fs::metadata("/proc/self/fd/0")?.file_type().is_fifo() {
         return Err(io::Error::other("Inicie a sessão pela interface do Ponteiro."));
     }
+    let cfg = ponteiro_core::protocolo::receber(io::stdin())?;
+    migracao::verificar()?;
+    ponteiro_core::protocolo::conferir(&config_path(), &cfg)?;
     // Encerrar a interface (inclusive por falha) fecha o pipe. O kernel libera
     // o grab e remove o dispositivo virtual ao encerrar todo o processo.
     thread::spawn(|| {
@@ -56,12 +66,20 @@ fn iniciar() -> io::Result<()> {
     });
     let dir = std::env::var_os("XDG_RUNTIME_DIR").filter(|p| !p.is_empty())
         .ok_or_else(|| io::Error::other("Sessão gráfica sem diretório de execução."))?;
+    let meta = fs::symlink_metadata(&dir)?;
+    if !Path::new(&dir).is_absolute() || !meta.is_dir() || meta.uid() != fs::metadata("/proc/self")?.uid() || meta.mode() & 0o077 != 0 {
+        return Err(io::Error::other("O diretório de sessão deve ser privado e pertencer ao usuário."));
+    }
     let trava = fs::OpenOptions::new().write(true).create(true).truncate(false).mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(Path::new(&dir).join("ponteiro-sessao.lock"))?;
+    let meta_trava = trava.metadata()?;
+    if !meta_trava.is_file() || meta_trava.nlink() != 1 || meta_trava.uid() != meta.uid() {
+        return Err(io::Error::other("Trava de sessão inválida."));
+    }
     trava.try_lock().map_err(|_| io::Error::other("Já existe uma sessão do Ponteiro. Pare-a antes de iniciar outra."))?;
     let _ = fs::remove_file(ponteiro_core::storage::status_path());
     let (dev, info) = abrir_escolhido(Path::new(no), instancia)?;
-    let cfg = load_or_create();
     let modo = detectar_modo();
     let shared = Arc::new(Mutex::new(Compartilhado {
         perfil_ativo: cfg.ajustes.perfil_ativo.clone(),
@@ -73,14 +91,6 @@ fn iniciar() -> io::Result<()> {
         botoes: 0,
         ultima_janela: None,
     }));
-
-    {
-        let shared = Arc::clone(&shared);
-        thread::spawn(move || loop {
-            thread::sleep(Duration::from_millis(700));
-            sincronizar(&shared);
-        });
-    }
 
     // Uma desconexão encerra esta sessão: nunca capturar outro mouse.
     rodar_dispositivo(dev, &info, &shared)
@@ -226,6 +236,7 @@ fn rodar_dispositivo(mut dev: Device, info: &MouseInfo, shared: &Arc<Mutex<Compa
     if dev.get_key_state()?.iter().next().is_some() {
         return Err(io::Error::other("Solte os botões antes de iniciar."));
     }
+    ponteiro_core::protocolo::conferir(&config_path(), &shared.lock().unwrap().config)?;
     dev.grab()?;
     if dev.get_key_state()?.iter().next().is_some() {
         return Err(io::Error::other("Um botão estava pressionado ao iniciar. Tente novamente."));
@@ -238,6 +249,14 @@ fn rodar_dispositivo(mut dev: Device, info: &MouseInfo, shared: &Arc<Mutex<Compa
         guard.layer = 1;
         escrever_status(&status_atual(&guard));
     }
+    {
+        let shared = Arc::clone(shared);
+        thread::spawn(move || loop {
+            thread::sleep(Duration::from_millis(700));
+            sincronizar(&shared);
+        });
+    }
+
     eprintln!(
         "ponteirod: {} conectado em {} ({} botões, perfil {})",
         info.nome,
