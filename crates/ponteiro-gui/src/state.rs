@@ -42,6 +42,7 @@ impl Pagina {
 pub enum Deteccao {
     Desconectado,
     Procurando { inicio: Instant },
+    Escolher(Vec<MouseInfo>),
     Conectado(MouseInfo),
     Erro { tentativas: u32 },
 }
@@ -66,6 +67,9 @@ pub struct App {
     pub status: Option<Status>,
     pub ultimo_status_check: Instant,
     pub deteccao: Deteccao,
+    pub sessao: Option<std::process::Child>,
+    pub mensagem_sessao: String,
+    pub sessao_confirmada: bool,
     pub botao_sel: usize,
     pub camada: u8,
     pub perfil_edit: String,
@@ -80,8 +84,6 @@ pub struct App {
     pub passo_ms: String,
     pub passo_ms_edit: Option<(String, usize, String)>,
     pub passo_ms_erro: Option<(String, usize, String)>,
-    pub copiado: Option<&'static str>,
-    pub comando_iniciado: Option<String>,
     pub tempo: f64,
     pub pagina_desde: f64,
     pub ultima_pagina: Pagina,
@@ -93,14 +95,15 @@ impl App {
         crate::theme::aplicar(&cc.egui_ctx);
         let cfg = load_or_create();
         let perfil_edit = cfg.ajustes.perfil_ativo.clone();
-        let mut app = Self {
+        Self {
             cfg,
             pagina: Pagina::Mesa,
             status: None,
             ultimo_status_check: Instant::now() - Duration::from_secs(5),
-            deteccao: Deteccao::Procurando {
-                inicio: Instant::now() - Duration::from_secs(3),
-            },
+            deteccao: Deteccao::Desconectado,
+            sessao: None,
+            mensagem_sessao: String::new(),
+            sessao_confirmada: false,
             botao_sel: 0,
             camada: 1,
             perfil_edit,
@@ -115,15 +118,11 @@ impl App {
             passo_ms: "120".into(),
             passo_ms_edit: None,
             passo_ms_erro: None,
-            copiado: None,
-            comando_iniciado: None,
             tempo: 0.0,
             pagina_desde: 0.0,
             ultima_pagina: Pagina::Mesa,
             ripples: Vec::new(),
-        };
-        app.finalizar_deteccao();
-        app
+        }
     }
 
     pub fn salvar(&mut self) {
@@ -142,23 +141,28 @@ impl App {
     }
 
     pub fn iniciar_deteccao(&mut self) {
+        if self.sessao.is_some() { self.avisar("Pare a sessão antes de escolher outro mouse.", crate::theme::WARN); return; }
         self.deteccao = Deteccao::Procurando {
             inicio: Instant::now(),
         };
     }
 
     pub fn finalizar_deteccao(&mut self) {
-        let encontrados = escanear_mouses();
-        self.deteccao = match encontrados.into_iter().next() {
-            Some(m) => {
-                self.avisar(
-                    format!("Mouse detectado: {} botões prontos para mapear.", m.botoes),
-                    crate::theme::OK,
-                );
-                Deteccao::Conectado(m)
+        self.registrar_encontrados(escanear_mouses());
+    }
+
+    fn registrar_encontrados(&mut self, encontrados: Vec<MouseInfo>) {
+        self.deteccao = if encontrados.is_empty() { Deteccao::Erro { tentativas: 1 } }
+            else { Deteccao::Escolher(encontrados) };
+    }
+
+    pub fn escolher_mouse(&mut self, no: &str) {
+        if self.sessao.is_some() { return; }
+        if let Deteccao::Escolher(lista) = &self.deteccao {
+            if let Some(m) = lista.iter().find(|m| m.no == no).cloned() {
+                self.deteccao = Deteccao::Conectado(m);
             }
-            None => Deteccao::Erro { tentativas: 1 },
-        };
+        }
     }
 
     pub fn animar(&mut self, ctx: &egui::Context) {
@@ -194,7 +198,17 @@ impl App {
         }
         if self.ultimo_status_check.elapsed() >= Duration::from_millis(900) {
             self.ultimo_status_check = Instant::now();
-            self.status = ler_status();
+            if let Some(filho) = self.sessao.as_mut() {
+                if let Ok(Some(saida)) = filho.try_wait() {
+                    self.mensagem_sessao = if saida.success() { "Sessão encerrada. O Ponteiro não está remapeando.".into() }
+                        else if saida.code() == Some(75) { "Sem confirmação em 15 segundos. O mouse foi liberado automaticamente.".into() }
+                        else if saida.code() == Some(13) { "Sem permissão para o mouse ou o dispositivo virtual. A sessão terminou. Confira as permissões por dispositivo.".into() }
+                        else { "A sessão terminou. Confira a conexão, as permissões e se outra instância está ativa; depois detecte novamente.".into() };
+                    self.sessao = None;
+                    self.deteccao = Deteccao::Desconectado;
+                }
+            }
+            self.status = self.sessao.as_ref().and_then(|f| ler_status().filter(|s| s.pid == f.id() && s.rodando && s.no.is_some()));
             if let Some(st) = &self.status {
                 if let Some(pid) = st.perfil_ativo.clone() {
                     if self.cfg.perfil(&pid).is_some() && self.cfg.ajustes.perfil_ativo != pid {
@@ -576,7 +590,7 @@ mod tests {
         }
     }
 
-    /// App literal, sem App::novo (que escaneia /dev/input) e com
+    /// App literal, sem sessão gráfica, com
     /// XDG_CONFIG_HOME/XDG_RUNTIME_DIR apontando para um diretório temporário.
     fn app_teste() -> (App, MutexGuard<'static, ()>, Ambiente) {
         let trava = TRAVA_AMBIENTE.lock().unwrap_or_else(|e| e.into_inner());
@@ -599,6 +613,9 @@ mod tests {
             status: None,
             ultimo_status_check: Instant::now(),
             deteccao: Deteccao::Desconectado,
+            sessao: None,
+            mensagem_sessao: String::new(),
+            sessao_confirmada: false,
             botao_sel: 0,
             camada: 1,
             perfil_edit: String::new(),
@@ -613,8 +630,6 @@ mod tests {
             passo_ms: "120".into(),
             passo_ms_edit: None,
             passo_ms_erro: None,
-            copiado: None,
-            comando_iniciado: None,
             tempo: 0.0,
             pagina_desde: 0.0,
             ultima_pagina: Pagina::Mesa,
@@ -623,6 +638,26 @@ mod tests {
         app.perfil_edit = app.cfg.perfis[0].id.clone();
         let amb = Ambiente { dir, anteriores };
         (app, trava, amb)
+    }
+
+    #[test]
+    fn detectar_um_ou_varios_nao_seleciona_nem_inicia_sessao() {
+        let (mut app, _trava, _amb) = app_teste();
+        let mouse = |n: u8| MouseInfo {
+            caminho: format!("/dev/input/event{n}").into(), no: format!("/dev/input/event{n}"),
+            nome: "Dois mouses iguais".into(), botoes: 5, codes: vec![272, 273, 274],
+            instancia: format!("instancia-{n}"),
+        };
+        app.registrar_encontrados(vec![mouse(1)]);
+        assert!(app.mouse_conectado().is_none() && app.sessao.is_none());
+        app.registrar_encontrados(vec![mouse(1), mouse(9)]);
+        app.escolher_mouse("/dev/input/event2");
+        assert!(app.mouse_conectado().is_none());
+        app.escolher_mouse("/dev/input/event9");
+        assert_eq!(app.mouse_conectado().unwrap().instancia, "instancia-9");
+        assert!(app.sessao.is_none());
+        app.registrar_encontrados(vec![]);
+        assert!(app.mouse_conectado().is_none());
     }
 
     #[test]

@@ -1,9 +1,10 @@
-use std::time::Instant;
+use std::io::Write;
+use std::process::{Command, Stdio};
 
-use eframe::egui::{self, Align, Color32, CornerRadius, Layout, RichText, Stroke};
+use eframe::egui::{self, Align, CornerRadius, Layout, RichText, Stroke};
 
 use ponteiro_core::model::{
-    behavior_label, builtin_label, describe_action, describe_binding, describe_short, Action, Behavior, Binding,
+    behavior_label, builtin_label, describe_action, describe_binding, describe_short, Action, Behavior,
     MacroStep, Profile, BUILTINS,
 };
 use ponteiro_core::{chord_label, slot_label, BUTTONS};
@@ -36,7 +37,7 @@ impl App {
             );
             ui.label(RichText::new("Cada botão do seu mouse, finalmente seu.").size(25.0).strong().color(FG_STRONG));
             ui.label(
-                RichText::new("Reconhece o dispositivo ao conectar, mostra o mapa de botões e aplica perfis por aplicativo sem reiniciar nada.")
+                RichText::new("Escolha o dispositivo e configure os botões. O remapeamento só começa quando você inicia uma sessão.")
                     .size(13.5)
                     .color(MUTED),
             );
@@ -73,7 +74,22 @@ impl App {
                     }
                 });
             }
-            Deteccao::Erro { .. } | Deteccao::Desconectado => {
+            Deteccao::Desconectado => {
+                card().show(ui, |ui| {
+                    titulo_secao(ui, "Configure sem mudar o mouse", Some("Use Perfis, Mapeamento e Macros livremente. Para testar um mapeamento, detecte o mouse primeiro."));
+                });
+            }
+            Deteccao::Escolher(lista) => {
+                card().show(ui, |ui| {
+                    titulo_secao(ui, "Qual mouse você quer configurar?", Some("A escolha não inicia a captura. Se houver nomes iguais, confira o identificador da conexão."));
+                    for m in lista {
+                        if botao_suave(ui, &format!("{} · {} · {} botões", m.nome, m.no, m.botoes)).clicked() {
+                            self.escolher_mouse(&m.no);
+                        }
+                    }
+                });
+            }
+            Deteccao::Erro { .. } => {
                 card().show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     titulo_secao(
@@ -83,7 +99,7 @@ impl App {
                     );
                     for item in [
                         "Cabo USB conectado ou mouse sem fio ligado.",
-                        "Seu usuário está no grupo “input” (comandos em Ajustes).",
+                        "O mouse apresenta uma interface relativa; teclados, touchpads e dispositivos compostos não são selecionáveis.",
                         "O mouse aparece em /dev/input.",
                     ] {
                         ui.horizontal_wrapped(|ui| {
@@ -98,6 +114,7 @@ impl App {
                 });
             }
             Deteccao::Conectado(info) => {
+                if botao_primario(ui, "Abrir controle da sessão").clicked() { self.pagina = Pagina::Ajustes; }
                 let perfil = self.perfil_ativo();
                 let largura = ui.available_width();
                 if largura > 760.0 {
@@ -1164,120 +1181,43 @@ impl App {
             "Ajustes",
             "Como o serviço roda, o que capturar e como desfazer tudo. As mudanças valem na hora.",
         );
-        let mut mudou = false;
         card().show(ui, |ui| {
             ui.set_width(ui.available_width());
-            titulo_secao(ui, "Preferências", None);
+            titulo_secao(ui, "Sessão de remapeamento", Some("Funciona com a janela minimizada. Parar a sessão ou fechar a janela libera o mouse."));
             ui.add_space(6.0);
-            for (rotulo, dica, valor, campo) in [
-                ("Iniciar com o sistema", "Cria um serviço de usuário do systemd para o ponteirod.", self.cfg.ajustes.iniciar_com_sistema, 0),
-                ("Ícone na bandeja", "Mantém o Ponteiro acessível sem janela aberta.", self.cfg.ajustes.bandeja, 1),
-                ("Avisar ao trocar de perfil", "Mostra uma notificação quando o perfil ativo muda.", self.cfg.ajustes.avisar_perfil, 2),
-                ("Botões extras dos mouses gamer", "Reconhece botões além do lateral 5 (BTN_FORWARD, BTN_BACK, BTN_TASK).", self.cfg.ajustes.botoes_extras, 3),
-            ] {
-                let mut v = valor;
-                let resp = ui
-                    .horizontal(|ui| {
-                        let interruptor = widgets::interruptor(ui, valor);
-                        ui.label(RichText::new(rotulo).size(13.5).strong().color(FG_STRONG));
-                        if valor {
-                            ui.label(RichText::new("ativado").size(11.5).color(OK));
-                        }
-                        interruptor
-                    })
-                    .inner;
-                if resp.clicked() {
-                    v = !v;
-                    match campo {
-                        0 => self.cfg.ajustes.iniciar_com_sistema = v,
-                        1 => self.cfg.ajustes.bandeja = v,
-                        2 => self.cfg.ajustes.avisar_perfil = v,
-                        _ => self.cfg.ajustes.botoes_extras = v,
-                    }
-                    mudou = true;
-                }
-                ui.label(RichText::new(dica).size(12.0).color(MUTED));
-                ui.add_space(6.0);
+            if let Some(st) = &self.status {
+                pill(ui, "Remapeamento ativo", OK);
+                ui.label(st.no.as_deref().unwrap_or("Mouse selecionado"));
+                ui.label(&st.modo_janela);
+            } else if self.sessao.is_some() {
+                pill(ui, "Aguardando confirmação do serviço", WARN);
+            } else {
+                pill(ui, "Remapeamento desligado", MUTED);
             }
-            if mudou && self.cfg.ajustes.iniciar_com_sistema {
-                self.instalar_servico_usuario();
+            if !self.mensagem_sessao.is_empty() { ui.label(&self.mensagem_sessao); }
+            if self.sessao.is_some() {
+                if self.status.is_some() && !self.sessao_confirmada {
+                    ui.label("Teste os botões. Sem confirmação em 15 segundos, o mouse será liberado automaticamente.");
+                    if botao_primario(ui, "Funcionou: manter remapeamento").clicked() {
+                        self.sessao_confirmada = self.sessao.as_mut().and_then(|c| c.stdin.as_mut())
+                            .is_some_and(|canal| canal.write_all(b"M").is_ok());
+                    }
+                }
+                if botao_perigo(ui, "Parar e liberar mouse").clicked() { self.parar_servico(); }
+            } else if let Some(m) = self.mouse_conectado() {
+                ui.label(format!("Dispositivo selecionado: {} ({})", m.nome, m.no));
+                ui.label("Ao iniciar, somente esse mouse passa pelo Ponteiro. Se ele for desconectado, escolha o dispositivo novamente.");
+                if botao_primario(ui, "Iniciar remapeamento neste mouse").clicked() { self.iniciar_servico(); }
+            } else if botao_suave(ui, "Escolher um mouse").clicked() {
+                self.pagina = Pagina::Mesa;
+                self.iniciar_deteccao();
             }
         });
-        if mudou {
-            self.salvar();
-        }
-
         ui.add_space(14.0);
         card().show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            titulo_secao(ui, "Método de captura", Some("Como o Ponteiro lê os cliques do mouse."));
-            ui.add_space(6.0);
-            ui.horizontal_wrapped(|ui| {
-                pill(ui, "evdev + uinput (recomendado)", OK);
-                pill(ui, "libinput (experimental)", WARN);
-            });
-            ui.label(RichText::new("O método padrão lê direto de /dev/input e cria um dispositivo virtual para enviar teclas e cliques. Funciona com qualquer mouse genérico, com ou sem driver do fabricante, em X11 e em Wayland.").size(12.5).color(MUTED));
-            ui.label(RichText::new("O método libinput só observa eventos e não consegue trocar botões — por isso é experimental e está desligado nesta versão.").size(12.0).color(FAINT));
-        });
-
-        ui.add_space(14.0);
-        card().show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            titulo_secao(ui, "Serviço", Some("O ponteirod precisa estar rodando para os botões saírem do papel."));
-            ui.add_space(6.0);
-            let rodando = self.status.clone();
-            ui.horizontal_wrapped(|ui| {
-                if let Some(st) = &rodando {
-                    pill(ui, &format!("Ativo · pid {}", st.pid), OK);
-                    ui.label(RichText::new(&st.modo_janela).size(12.0).color(MUTED));
-                } else {
-                    pill(ui, "Parado", MUTED);
-                }
-            });
-            ui.horizontal_wrapped(|ui| {
-                if rodando.is_none() {
-                    if botao_primario(ui, "Iniciar serviço").clicked() {
-                        self.iniciar_servico();
-                    }
-                } else if botao_perigo(ui, "Parar serviço").clicked() {
-                    self.parar_servico();
-                }
-                if botao_suave(ui, "Reiniciar").clicked() {
-                    self.parar_servico();
-                    self.iniciar_servico();
-                }
-            });
-            ui.add_space(6.0);
-            label_pequeno(ui, "COMANDOS ÚTEIS (COPIE E COLE NO TERMINAL)");
-            let unidade = format!(
-                "[Unit]\nDescription=Ponteiro — botões do mouse\nAfter=graphical-session.target\n\n[Service]\nExecStart={}\nRestart=on-failure\n\n[Install]\nWantedBy=default.target",
-                binario_servico()
-            );
-            let comandos: Vec<(&str, String)> = vec![
-                ("Ativar o grupo input no seu usuário", "sudo usermod -aG input $USER".to_string()),
-                ("Instalar o serviço de usuário", "mkdir -p ~/.config/systemd/user && systemctl --user daemon-reload && systemctl --user enable --now ponteirod.service".to_string()),
-                ("Ver o registro do serviço", "journalctl --user -u ponteirod -f".to_string()),
-                ("Arquivo de unidade do systemd", unidade),
-            ];
-            for (titulo, cmd) in comandos {
-                subcard().show(ui, |ui| {
-                    ui.set_width(ui.available_width() - 4.0);
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new(titulo).size(12.0).strong().color(FG));
-                        if botao_suave(ui, "Copiar").clicked() {
-                            ui.ctx().copy_text(cmd.clone());
-                            self.copiado = Some("copiado");
-                        }
-                    });
-                    ui.label(RichText::new(&cmd).size(12.0).color(FG).font(egui::FontId::monospace(12.0)));
-                });
-                ui.add_space(5.0);
-            }
-            if self.copiado.is_some() {
-                ui.label(RichText::new("Copiado para a área de transferência.").size(12.0).color(OK));
-            }
-            ui.add_space(4.0);
-            ui.label(RichText::new("Depois de entrar no grupo “input”, saia da sessão e entre de novo para valer.").size(11.5).color(FAINT));
+            titulo_secao(ui, "Compatibilidade e permissões", None);
+            ui.label("O serviço usa evdev e uinput. Prefira permissões específicas para o mouse selecionado e para /dev/uinput. Não execute o Ponteiro como administrador.");
+            ui.label("No Wayland, selecione o perfil manualmente. No X11, a troca automática requer xprop. Bandeja e início automático não estão disponíveis nesta versão.");
         });
 
         ui.add_space(14.0);
@@ -1311,50 +1251,31 @@ impl App {
         self.camada = 1;
     }
 
-    fn instalar_servico_usuario(&mut self) {
-        let dir = match std::env::var("HOME") {
-            Ok(h) => std::path::PathBuf::from(h).join(".config/systemd/user"),
-            Err(_) => return,
-        };
-        let _ = std::fs::create_dir_all(&dir);
-        let unidade = format!(
-            "[Unit]\nDescription=Ponteiro — botões do mouse\nAfter=graphical-session.target\n\n[Service]\nExecStart={}\nRestart=on-failure\n\n[Install]\nWantedBy=default.target\n",
-            binario_servico()
-        );
-        if std::fs::write(dir.join("ponteirod.service"), unidade).is_ok() {
-            self.avisar("Unidade do systemd criada em ~/.config/systemd/user/ponteirod.service. Ative com systemctl --user enable --now ponteirod.service.", ACCENT);
-        }
-    }
-
     fn iniciar_servico(&mut self) {
-        let bin = std::path::Path::new(&binario_servico()).to_path_buf();
-        let alvo = if bin.exists() {
-            bin
-        } else {
-            match std::env::current_exe() {
-                Ok(exe) => exe.with_file_name("ponteirod"),
-                Err(_) => {
-                    self.avisar("Não encontrei o executável ponteirod ao lado do Ponteiro.", DANGER);
-                    return;
-                }
+        if self.sessao.is_some() { return; }
+        let Some(m) = self.mouse_conectado() else { return; };
+        // Nome versionado impede executar por engano o daemon legado, que ignorava
+        // argumentos e capturava o primeiro dispositivo ao abrir.
+        let bin = std::env::current_exe().map(|p| p.with_file_name("ponteirod-sessao-v1"));
+        match bin.and_then(|p| Command::new(p).arg("--sessao").arg(&m.caminho).arg(&m.instancia)
+            .stdin(Stdio::piped()).spawn()) {
+            Ok(filho) => {
+                self.mensagem_sessao.clear();
+                self.sessao_confirmada = false;
+                self.sessao = Some(filho);
             }
-        };
-        match std::process::Command::new(&alvo).spawn() {
-            Ok(_) => {
-                self.ultimo_status_check = Instant::now() - std::time::Duration::from_secs(5);
-                self.avisar("Serviço iniciado.", OK);
-            }
-            Err(e) => self.avisar(format!("Não foi possível iniciar o serviço: {e}"), DANGER),
+            Err(e) => self.mensagem_sessao = format!("Não foi possível iniciar o serviço desta versão: {e}"),
         }
     }
 
     fn parar_servico(&mut self) {
-        if let Some(st) = self.status.clone() {
-            let _ = std::process::Command::new("kill").arg(st.pid.to_string()).spawn();
-            self.status = None;
-            self.avisar("Serviço parado.", ACCENT);
+        if let Some(filho) = self.sessao.as_mut() {
+            // Fechar somente o canal que pertence a esta janela, nunca um PID lido do disco.
+            drop(filho.stdin.take());
+            self.mensagem_sessao = "Encerramento solicitado.".into();
         }
     }
+
 }
 
 fn ui_horizontal_dev(ui: &mut egui::Ui, info: &ponteiro_core::discover::MouseInfo) {
@@ -1366,18 +1287,6 @@ fn ui_horizontal_dev(ui: &mut egui::Ui, info: &ponteiro_core::discover::MouseInf
     ui.label(RichText::new(format!("{} · evdev", info.no)).size(11.5).color(MUTED).font(egui::FontId::monospace(11.5)));
     ui.label(RichText::new("Clique em um botão do mouse ou na lista para mudar o que ele faz.").size(12.5).color(MUTED));
     ui.add_space(4.0);
-}
-
-fn binario_servico() -> String {
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            let vizinho = dir.join("ponteirod");
-            if vizinho.exists() {
-                return vizinho.display().to_string();
-            }
-        }
-    }
-    "ponteirod".to_string()
 }
 
 pub fn perfil_nome(cfg: &ponteiro_core::Config, id: &str) -> String {

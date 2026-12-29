@@ -32,8 +32,11 @@ Se preferir o pacote pré-compilado, consulte [Versões e downloads](https://git
 ## Primeiros passos
 
 1. Em **Perfis**, selecione um perfil. Em **Mapeamento**, escolha um botão lateral e grave um atalho. Preserve a função do clique principal. Em **Macros**, combine ações e intervalos.
-2. Confira as permissões descritas abaixo. Em um terminal, execute `~/.local/bin/ponteirod`. O serviço assume o controle exclusivo do primeiro mouse detectado. Teste o atalho em um documento descartável. Pressione **Ctrl+C** no terminal para liberar o dispositivo.
-3. Como alternativa, use **Ajustes → Iniciar serviço** e **Parar serviço**. Mantenha apenas uma instância do serviço em execução.
+2. Na **Mesa**, clique em **Detectar meu mouse** e escolha um dispositivo da lista. A descoberta só consulta metadados; não captura cliques. Se não houver mouse compatível, ainda é possível editar perfis e macros.
+3. Clique em **Abrir controle da sessão**. Confira o nome e o identificador do mouse antes de pressionar **Iniciar remapeamento neste mouse**. Somente quando o estado mudar para **Remapeamento ativo** a captura foi confirmada. Teste num documento descartável e clique em **Funcionou: manter remapeamento** em até 15 segundos. Sem confirmação, o controle retorna automaticamente.
+4. Minimize a janela para usar os mapeamentos em segundo plano. Para desativar, use **Parar e liberar mouse** ou feche a janela. Se o dispositivo for desconectado, a sessão termina; outro mouse nunca é selecionado automaticamente.
+
+Não há unidade systemd, bandeja ou início automático neste candidato. Execute a interface `ponteiro` mantendo `ponteirod-sessao-v1` da mesma compilação ao lado dela. Não misture com o serviço de versões anteriores. Se um serviço antigo já estiver ativo, encerre-o antes de usar esta versão.
 
 Para desinstalar, encerre o serviço e execute `./install.sh --uninstall`. As configurações são preservadas.
 

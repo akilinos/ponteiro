@@ -1,7 +1,11 @@
+mod sessao;
+
 use std::collections::HashMap;
 use std::fs;
 use std::io;
 use std::io::Write;
+use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -10,7 +14,7 @@ use std::time::Duration;
 
 use evdev::uinput::VirtualDevice;
 use evdev::{AttributeSet, Device, EventType, InputEvent, KeyCode, RelativeAxisCode};
-use ponteiro_core::discover::{escanear_mouses, MouseInfo, NOME_VIRTUAL};
+use ponteiro_core::discover::{abrir_escolhido, MouseInfo, NOME_VIRTUAL};
 use ponteiro_core::model::{builtin_keys, Action, Behavior, Binding, Config, MacroStep};
 use ponteiro_core::runtime::{escrever_status, consumir_pedido_troca, PedidoTroca, Status};
 use ponteiro_core::storage::{config_path, load_or_create};
@@ -30,6 +34,33 @@ struct Compartilhado {
 }
 
 fn main() {
+    if let Err(e) = iniciar() {
+        eprintln!("Ponteiro: {e}");
+        std::process::exit(if e.kind() == io::ErrorKind::PermissionDenied { 13 } else { 1 });
+    }
+}
+
+fn iniciar() -> io::Result<()> {
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    let [modo, no, instancia] = args.as_slice() else {
+        return Err(io::Error::other("Abra o aplicativo Ponteiro. Detecte e selecione um mouse antes de iniciar."));
+    };
+    if modo != "--sessao" || !fs::metadata("/proc/self/fd/0")?.file_type().is_fifo() {
+        return Err(io::Error::other("Inicie a sessão pela interface do Ponteiro."));
+    }
+    // Encerrar a interface (inclusive por falha) fecha o pipe. O kernel libera
+    // o grab e remove o dispositivo virtual ao encerrar todo o processo.
+    thread::spawn(|| {
+        let fim = sessao::supervisionar(io::stdin(), Duration::from_secs(15));
+        std::process::exit(if fim == sessao::Fim::Expirada { 75 } else { 0 });
+    });
+    let dir = std::env::var_os("XDG_RUNTIME_DIR").filter(|p| !p.is_empty())
+        .ok_or_else(|| io::Error::other("Sessão gráfica sem diretório de execução."))?;
+    let trava = fs::OpenOptions::new().write(true).create(true).truncate(false).mode(0o600)
+        .open(Path::new(&dir).join("ponteiro-sessao.lock"))?;
+    trava.try_lock().map_err(|_| io::Error::other("Já existe uma sessão do Ponteiro. Pare-a antes de iniciar outra."))?;
+    let _ = fs::remove_file(ponteiro_core::storage::status_path());
+    let (dev, info) = abrir_escolhido(Path::new(no), instancia)?;
     let cfg = load_or_create();
     let modo = detectar_modo();
     let shared = Arc::new(Mutex::new(Compartilhado {
@@ -51,36 +82,8 @@ fn main() {
         });
     }
 
-    loop {
-        let mouses = escanear_mouses();
-        let Some(info) = mouses.into_iter().next() else {
-            let guard = shared.lock().unwrap();
-            escrever_status(&Status {
-                pid: std::process::id(),
-                rodando: true,
-                dispositivo: None,
-                no: None,
-                botoes: 0,
-                perfil_ativo: Some(guard.perfil_ativo.clone()),
-                modo_janela: guard.modo_janela.descricao().into(),
-            });
-            drop(guard);
-            thread::sleep(Duration::from_millis(1500));
-            continue;
-        };
-        if let Err(e) = rodar_dispositivo(&info, &shared) {
-            eprintln!("ponteirod: {} ({}) — {}", info.no, info.nome, e);
-        }
-        {
-            let mut guard = shared.lock().unwrap();
-            guard.dispositivo = None;
-            guard.no = None;
-            guard.botoes = 0;
-            guard.layer = 1;
-            escrever_status(&status_atual(&guard));
-        }
-        thread::sleep(Duration::from_millis(900));
-    }
+    // Uma desconexão encerra esta sessão: nunca capturar outro mouse.
+    rodar_dispositivo(dev, &info, &shared)
 }
 
 fn status_atual(guard: &Compartilhado) -> Status {
@@ -210,7 +213,7 @@ fn montar_virtual() -> io::Result<Vdev> {
     ] {
         rel.insert(r);
     }
-    let dev = evdev::uinput::VirtualDeviceBuilder::new()?
+    let dev = VirtualDevice::builder()?
         .name(NOME_VIRTUAL)
         .with_keys(&keys)?
         .with_relative_axes(&rel)?
@@ -218,10 +221,15 @@ fn montar_virtual() -> io::Result<Vdev> {
     Ok(Arc::new(Mutex::new(dev)))
 }
 
-fn rodar_dispositivo(info: &MouseInfo, shared: &Arc<Mutex<Compartilhado>>) -> io::Result<()> {
-    let mut dev = Device::open(&info.caminho)?;
+fn rodar_dispositivo(mut dev: Device, info: &MouseInfo, shared: &Arc<Mutex<Compartilhado>>) -> io::Result<()> {
     let vdev = montar_virtual()?;
+    if dev.get_key_state()?.iter().next().is_some() {
+        return Err(io::Error::other("Solte os botões antes de iniciar."));
+    }
     dev.grab()?;
+    if dev.get_key_state()?.iter().next().is_some() {
+        return Err(io::Error::other("Um botão estava pressionado ao iniciar. Tente novamente."));
+    }
     {
         let mut guard = shared.lock().unwrap();
         guard.dispositivo = Some(info.nome.clone());
@@ -246,10 +254,7 @@ fn rodar_dispositivo(info: &MouseInfo, shared: &Arc<Mutex<Compartilhado>>) -> io
     loop {
         let eventos: Vec<InputEvent> = dev.fetch_events()?.collect();
         if eventos.is_empty() {
-            if !std::path::Path::new(&info.caminho).exists() {
-                break;
-            }
-            continue;
+            break;
         }
         for ev in eventos {
             match ev.event_type() {
@@ -274,9 +279,10 @@ fn rodar_dispositivo(info: &MouseInfo, shared: &Arc<Mutex<Compartilhado>>) -> io
                 EventType::RELATIVE => {
                     let code = ev.code();
                     let value = ev.value();
-                    if code == RelativeAxisCode::REL_WHEEL.0 {
+                    if code == RelativeAxisCode::REL_WHEEL.0 || code == RelativeAxisCode::REL_WHEEL_HI_RES.0 {
+                        if value == 0 { continue; }
                         let slot = if value > 0 { "wheel_up" } else { "wheel_down" };
-                        tratar_roda(slot, value, &vdev, shared, &mut held_keys)?;
+                        tratar_roda(slot, value, code == RelativeAxisCode::REL_WHEEL_HI_RES.0, &vdev, shared, &mut held_keys)?;
                     } else {
                         vdev.lock().unwrap().emit(&[ev])?;
                     }
@@ -399,6 +405,9 @@ fn nomes_pressionar(acao: &Action) -> Option<Vec<String>> {
 }
 
 fn codigos_pressionar(acao: &Action) -> Option<Vec<u16>> {
+    if let Action::Click { botao, duplo: false } = acao {
+        return Some(vec![botao_code(botao)]);
+    }
     let codes: Vec<u16> = nomes_pressionar(acao)?
         .iter()
         .filter_map(|n| key_code(n))
@@ -420,9 +429,14 @@ fn soltar_chaves(vdev: &Vdev, held_keys: &mut HashMap<&'static str, Vec<u16>>, s
     Ok(())
 }
 
+fn deslocamento_roda(repeticoes: i32, direcao: i8) -> i32 {
+    repeticoes.saturating_abs().saturating_mul(i32::from(direcao))
+}
+
 fn tratar_roda(
     slot: &'static str,
     value: i32,
+    alta_resolucao: bool,
     vdev: &Vdev,
     shared: &Arc<Mutex<Compartilhado>>,
     held_keys: &mut HashMap<&'static str, Vec<u16>>,
@@ -432,16 +446,15 @@ fn tratar_roda(
         Action::None => Ok(()),
         Action::Scroll { dy, dx } => {
             let mut guard = vdev.lock().unwrap();
-            let v = dy.saturating_mul(value.signum() as i8);
-            if v != 0 {
-                emit_rel(&mut guard, RelativeAxisCode::REL_WHEEL, v as i32)?;
-            }
-            if dx != 0 {
-                emit_rel(&mut guard, RelativeAxisCode::REL_HWHEEL, (dx as i32).saturating_mul(value.signum()))?;
-            }
+            let y = if alta_resolucao { RelativeAxisCode::REL_WHEEL_HI_RES } else { RelativeAxisCode::REL_WHEEL };
+            let x = if alta_resolucao { RelativeAxisCode::REL_HWHEEL_HI_RES } else { RelativeAxisCode::REL_HWHEEL };
+            if dy != 0 { emit_rel(&mut guard, y, deslocamento_roda(value, dy))?; }
+            if dx != 0 { emit_rel(&mut guard, x, deslocamento_roda(value, dx))?; }
             Ok(())
         }
-        _ => executar(&binding.acao, vdev, shared, Some(slot), held_keys),
+        // O evento fino acompanha a rolagem discreta; não repetir atalhos ou macros.
+        _ if alta_resolucao => Ok(()),
+        _ => executar(&binding.acao, vdev, shared, None, held_keys),
     }
 }
 
@@ -453,7 +466,7 @@ fn executar(
     held_keys: &mut HashMap<&'static str, Vec<u16>>,
 ) -> io::Result<()> {
     match acao {
-        Action::Shortcut { .. } | Action::Builtin { .. } => {
+        Action::Shortcut { .. } | Action::Builtin { .. } | Action::Click { duplo: false, .. } => {
             if let Some(codes) = codigos_pressionar(acao) {
                 let mut guard = vdev.lock().unwrap();
                 for c in &codes {
@@ -461,6 +474,8 @@ fn executar(
                 }
                 if let Some(s) = slot {
                     held_keys.insert(s, codes);
+                } else {
+                    for c in codes.iter().rev() { emit_key(&mut guard, *c, 0)?; }
                 }
             }
             Ok(())
@@ -509,13 +524,13 @@ fn executar(
         }
         Action::Command { comando } => {
             if !comando.trim().is_empty() {
-                let _ = Command::new("sh").arg("-c").arg(comando).spawn();
+                let _ = Command::new("sh").stdin(Stdio::null()).arg("-c").arg(comando).spawn();
             }
             Ok(())
         }
         Action::Open { alvo } => {
             if !alvo.trim().is_empty() {
-                let _ = Command::new("xdg-open").arg(alvo.trim()).spawn();
+                let _ = Command::new("xdg-open").stdin(Stdio::null()).arg(alvo.trim()).spawn();
             }
             Ok(())
         }
@@ -590,13 +605,13 @@ fn executar_simples(acao: &Action, vdev: &mut VirtualDevice, config: &Config) ->
         Action::Text { texto } => digitar(vdev, texto),
         Action::Command { comando } => {
             if !comando.trim().is_empty() {
-                let _ = Command::new("sh").arg("-c").arg(comando).spawn();
+                let _ = Command::new("sh").stdin(Stdio::null()).arg("-c").arg(comando).spawn();
             }
             Ok(())
         }
         Action::Open { alvo } => {
             if !alvo.trim().is_empty() {
-                let _ = Command::new("xdg-open").arg(alvo.trim()).spawn();
+                let _ = Command::new("xdg-open").stdin(Stdio::null()).arg(alvo.trim()).spawn();
             }
             Ok(())
         }
@@ -762,5 +777,25 @@ mod testes_perfis {
         assert_eq!(classe_janela_x11("WM_CLASS(STRING) = \"Navigator\", \"Firefox\""), Some("\"navigator\", \"firefox\"".into()));
         assert_eq!(classe_janela_x11("WM_CLASS: not found."), None);
         assert_eq!(classe_janela_x11("OTHER = \"firefox\""), None);
+    }
+}
+
+#[cfg(test)]
+mod regressao_arrasto {
+    use super::*;
+    #[test]
+    fn roda_preserva_direcao_configurada_e_magnitude_inclusive_alta_resolucao() {
+        assert_eq!(deslocamento_roda(-2, -1), -2);
+        assert_eq!(deslocamento_roda(3, -1), -3);
+        assert_eq!(deslocamento_roda(-120, 1), 120);
+        assert_eq!(deslocamento_roda(0, 1), 0);
+    }
+    #[test]
+    fn clique_simples_mantem_o_botao_pressionado_ate_a_soltura_fisica() {
+        for (nome, codigo) in [("left", 272), ("right", 273), ("middle", 274)] {
+            let acao = Action::Click { botao: nome.into(), duplo: false };
+            assert_eq!(codigos_pressionar(&acao), Some(vec![codigo]));
+        }
+        assert_eq!(codigos_pressionar(&Action::Click { botao: "left".into(), duplo: true }), None);
     }
 }
